@@ -22,6 +22,10 @@
 
         .error-text { color: #e74c3c; font-weight: 500; }
 
+        /* Not starter code. See AUDIT-NOTES.md - attribution for the quote
+           source, which the API's own response format implies is expected. */
+        .credit { font-size: 0.7rem; color: #b2bec3; margin-top: 1.25rem; }
+        .credit a { color: inherit; }
     </style>
 </head>
 <body>
@@ -36,6 +40,7 @@
 
         <button id="fetchBtn">Get New Quote</button>
         <div id="statusMessage" class="status-message"></div>
+        <p class="credit">Quotes provided by <a href="https://zenquotes.io/" rel="noopener">ZenQuotes.io</a></p>
     </div>
 
     <script>
@@ -48,7 +53,81 @@
         const fetchBtn = document.getElementById("fetchBtn");
         const statusMessage = document.getElementById("statusMessage");
 
-        // YOUR CODE WILL GO HERE
+        /* ==================================================================
+           STEP 1 - The AI-generated async fetch function.
+
+           Returns the inner object { q, a } on success, or null on ANY
+           failure. The caller never has to know why it failed.
+           ================================================================== */
+        async function fetchRandomQuote(url) {
+            try {
+                const response = await fetch(url);
+
+                // Not in the assignment's prompt. Without it, fetch() treats
+                // a 500 as a perfectly good response - it only rejects on
+                // network-level failure. The proxy this URL depends on
+                // returns 500 and 522 regularly, so this branch is not
+                // hypothetical. See AUDIT-NOTES.md.
+                if (!response.ok) {
+                    throw new Error("Server responded " + response.status);
+                }
+
+                const data = await response.json();
+
+                // The API returns an ARRAY holding one object. Guard the
+                // index rather than trusting it: an empty array would make
+                // data[0] undefined, and the caller's data.q would throw a
+                // TypeError that no catch block here could see.
+                if (!Array.isArray(data) || !data[0]) {
+                    throw new Error("Unexpected payload shape");
+                }
+
+                return data[0];
+            } catch (error) {
+                console.error("Quote fetch failed:", error);
+                return null;
+            }
+        }
+
+        /* ==================================================================
+           STEP 2 - Wire the button, and manage the loading state.
+           ================================================================== */
+        fetchBtn.addEventListener("click", async function () {
+            // Set the loading state FIRST and synchronously. This is what
+            // makes Test 2 pass: by the time the browser processes a second
+            // rapid click, the button is already disabled, so no second
+            // request is ever issued.
+            fetchBtn.disabled = true;
+            fetchBtn.textContent = "Fetching...";
+
+            // Clear the text AND the error class. Leaving the class behind
+            // would paint the next ordinary message red.
+            statusMessage.textContent = "";
+            statusMessage.classList.remove("error-text");
+
+            try {
+                const data = await fetchRandomQuote(API_URL);
+
+                if (!data) {
+                    // The assignment mandates this exact string. It is
+                    // frequently WRONG - the usual cause is the CORS proxy
+                    // being down, not the user's connection. Documented in
+                    // AUDIT-NOTES.md rather than silently reworded.
+                    statusMessage.textContent = "Failed to load quote. Check your internet connection.";
+                    statusMessage.classList.add("error-text");
+                } else {
+                    quoteText.textContent = data.q;
+                    quoteAuthor.textContent = data.a;
+                }
+            } finally {
+                // In `finally`, not on the success path. The assignment's own
+                // Step 3 warns that AI code "forget[s] to restore button
+                // states when operations crash" - if this only ran on
+                // success, Test 3 would leave the button dead forever.
+                fetchBtn.disabled = false;
+                fetchBtn.textContent = "Get New Quote";
+            }
+        });
     </script>
 </body>
 </html>
