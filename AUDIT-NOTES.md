@@ -5,7 +5,7 @@ failed audit, so what follows leads with the problems.
 
 Two kinds of claim appear below and they are labelled differently:
 
-- **Executed** — actually run. `node tools/run_tests.js`, section A13, 28 assertions.
+- **Executed** — actually run. `node tools/run_tests.js`, section A13, 44 assertions.
 - **Reasoned** — read and thought about, not run. Anything visual is in this category.
 
 ---
@@ -126,7 +126,7 @@ are all driven, and all fail safely rather than throwing.
 | `await fetchRandomQuote(API_URL)` | met | Executed (URL asserted unchanged) |
 | `null` → mandated error string + `error-text` class | met | Executed |
 | Valid → `data.q` and `data.a` to `textContent` | met | Executed |
-| Restores `disabled = false` and the button label | met | Executed on **both** paths |
+| Restores `disabled = false` and the button label | met | Executed on both paths **and on timeout** — see the correction below |
 
 ### Finding: where the restore lives changes whether Test 3 passes
 
@@ -140,6 +140,12 @@ about.
 
 **Executed:** the button is asserted re-enabled after a rejected request, after
 an HTTP 500, and after every malformed payload — not only after success.
+
+> **Correction.** An earlier version of this section claimed `finally`
+> guaranteed restoration "on both paths". That was true of both paths the code
+> could *take*, and quietly assumed the promise would settle at all. It does not
+> when the proxy hangs, and the button then stayed dead forever. See "Two defects
+> found in live use" below. `finally` is necessary and it was not sufficient.
 
 ### Finding: clearing the error text without clearing the class
 
@@ -207,6 +213,90 @@ suite drives the rejection path and asserts the error message and button
 restoration. Node would surface an unhandled rejection as a warning, and none
 appeared — but "no uncaught rejection appears in the browser's console" is a
 claim about a browser console and needs the video.
+
+---
+
+## Two defects found in live use, after this repo was first published
+
+**Both were reported by the user running the deployed site, not by me.** Both
+were then reproduced from the command line and fixed. Recorded here in full
+because the way they escaped is more instructive than the fixes.
+
+### Defect 1 — a hanging request left the button dead forever
+
+**Symptom reported:** the first quote loads, then the app gets stuck.
+
+**Reproduced.** Six sequential requests to the assignment's URL:
+
+| # | Result |
+|---|---|
+| 1 | 200, 5.8s |
+| 2 | 200, 2.5s |
+| 3 | **timed out at 15s** |
+| 4 | 200, 5.9s |
+| 5 | 200, 7.4s |
+| 6 | **timed out at 15s** |
+
+The proxy does not *reject* — it accepts the connection and then never answers.
+
+**`fetch()` has no default timeout.** So the promise never settles. The `await`
+never returns. The `finally` block — the one this file previously praised for
+guaranteeing button restoration — **never runs**, because there is no path out
+of an unsettled promise. The button stays disabled reading "Fetching..." with no
+error message, indefinitely. Reloading the page is the only escape.
+
+The bitter part: the earlier version of this document claimed the `finally`
+block meant the button was restored "on both paths". That was true of both paths
+it *could* take. It quietly assumed the promise would settle at all.
+
+**Fixed** with `AbortController` and a 10-second `setTimeout`, which converts an
+infinite hang into an ordinary error the existing `catch` already handles. The
+timer is cleared in `finally` so a fast success does not leave an abort pending.
+
+### Defect 2 — the rate-limit notice was rendered as a quote
+
+**Reproduced.** Eight rapid requests direct to ZenQuotes:
+
+```
+1-5: real quotes
+6-8: [{"q":"Too many requests. Obtain an auth key for unlimited access.",
+        "a":"zenquotes.io", ...}]
+```
+
+The free tier allows roughly 5 requests per 30 seconds, and it does **not**
+signal the limit with an HTTP error. It returns **200**, with a structurally
+perfect payload. `response.ok` passes. `Array.isArray` passes. `data[0]` exists.
+Every guard in `fetchRandomQuote` was satisfied, and the app cheerfully displayed
+the error message as a quotation attributed to an author named "zenquotes.io".
+
+**Fixed** with `isRateLimitNotice()`, matched on the author field *and* the
+message prefix. Deliberately **not** a loose substring search — the
+over-filtering trap from the Clean Data Sanctuary assignment applies here too,
+and there is a test asserting that a genuine quote containing the phrase "Too
+many requests" is still displayed.
+
+This case gets its own honest message rather than the assignment's mandated
+string, because it is a situation the assignment never describes. The previously
+displayed quote is left on screen rather than being cleared.
+
+### Why the original tests missed both
+
+**Every fake `fetch` in the suite settled.** Success, rejection, HTTP 500,
+malformed payloads — all of them resolved or rejected promptly. Not one modelled
+the case where a server simply never answers, which is the single most common way
+a real network misbehaves.
+
+And every fake payload was either well-formed *and meaningful* or malformed.
+None was well-formed *and meaningless* — which is exactly what a rate-limit
+notice is.
+
+Both gaps are now covered, and **both new tests were verified to fail against the
+pre-fix code** (6 failures) before being accepted. A regression test that has
+never seen the bug it describes is decoration.
+
+The general lesson, added to `LESSONS.md`: *a fake that always settles cannot
+test a timeout, and a fake that is always either valid or invalid cannot test a
+payload that is valid but wrong.*
 
 ---
 

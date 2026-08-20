@@ -53,6 +53,10 @@
         const fetchBtn = document.getElementById("fetchBtn");
         const statusMessage = document.getElementById("statusMessage");
 
+        // How long to wait before giving up on a request. See the comment in
+        // fetchRandomQuote for why this exists at all.
+        const REQUEST_TIMEOUT_MS = 10000;
+
         /* ==================================================================
            STEP 1 - The AI-generated async fetch function.
 
@@ -60,8 +64,21 @@
            failure. The caller never has to know why it failed.
            ================================================================== */
         async function fetchRandomQuote(url) {
+            // fetch() has NO default timeout. If the server accepts the
+            // connection and then never answers - which this proxy does
+            // regularly - the promise never settles, so the caller's `finally`
+            // never runs and the button stays disabled on "Fetching..."
+            // FOREVER. The page looks dead and reloading is the only way out.
+            //
+            // AbortController is what turns an infinite hang into an ordinary
+            // error that the existing catch already handles.
+            const controller = new AbortController();
+            const timeoutId = setTimeout(function () {
+                controller.abort();
+            }, REQUEST_TIMEOUT_MS);
+
             try {
-                const response = await fetch(url);
+                const response = await fetch(url, { signal: controller.signal });
 
                 // Not in the assignment's prompt. Without it, fetch() treats
                 // a 500 as a perfectly good response - it only rejects on
@@ -86,7 +103,35 @@
             } catch (error) {
                 console.error("Quote fetch failed:", error);
                 return null;
+            } finally {
+                // Always clear the timer. Without this a successful request
+                // still leaves a pending abort scheduled.
+                clearTimeout(timeoutId);
             }
+        }
+
+        /* ==================================================================
+           ZenQuotes rate-limits the free tier at roughly 5 requests per 30
+           seconds. It does NOT signal that with an HTTP error - it returns
+           200, with a perfectly well-formed payload whose quote text is the
+           error message and whose author is the API's own domain:
+
+               [{ "q": "Too many requests. Obtain an auth key...",
+                  "a": "zenquotes.io" }]
+
+           Every structural check above passes, so without this the notice
+           renders as though it were a genuine quote by an author called
+           "zenquotes.io".
+
+           Matched on the author field AND the message prefix, not on a loose
+           substring search - the same exact-match discipline the Clean Data
+           Sanctuary assignment was about. A real quotation that merely
+           mentioned too many requests must not be swallowed.
+           ================================================================== */
+        function isRateLimitNotice(data) {
+            return data.a === "zenquotes.io" &&
+                   typeof data.q === "string" &&
+                   data.q.startsWith("Too many requests");
         }
 
         /* ==================================================================
@@ -111,9 +156,16 @@
                 if (!data) {
                     // The assignment mandates this exact string. It is
                     // frequently WRONG - the usual cause is the CORS proxy
-                    // being down, not the user's connection. Documented in
-                    // AUDIT-NOTES.md rather than silently reworded.
+                    // being down or hanging, not the user's connection.
+                    // Documented in AUDIT-NOTES.md rather than silently
+                    // reworded.
                     statusMessage.textContent = "Failed to load quote. Check your internet connection.";
+                    statusMessage.classList.add("error-text");
+                } else if (isRateLimitNotice(data)) {
+                    // A case the assignment does not describe, so it gets its
+                    // own honest message instead of the mandated one. The
+                    // previous quote deliberately stays on screen.
+                    statusMessage.textContent = "Quote service is rate limited (about 5 per 30 seconds). Wait a moment, then try again.";
                     statusMessage.classList.add("error-text");
                 } else {
                     quoteText.textContent = data.q;

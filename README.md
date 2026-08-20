@@ -34,8 +34,9 @@ wrapping `zenquotes.io`. Measured from the command line while building this:
 
 Two conclusions. The professor's design is **correct** — ZenQuotes sends no
 `Access-Control-Allow-Origin`, so a proxy is genuinely required. But the proxy
-is flaky right now, and its failures hang for roughly 20 seconds before
-returning, so a failed click looks like a frozen app rather than a fast error.
+is flaky right now, and it fails *slowly*: some attempts return a 500 after
+about 19 seconds, and others never answer at all. A failed click looks like a
+frozen app rather than a fast error.
 
 If the button shows *"Failed to load quote. Check your internet connection."*
 while your connection is fine, that is the most likely reason. See
@@ -44,6 +45,24 @@ and the string is mandated by the assignment.
 
 `API_URL` has been left **exactly as supplied**. No retry logic, no substitute
 proxy.
+
+**Two defects that this unreliability exposed have been fixed**, both reported
+from live use after first publication:
+
+1. **The proxy hangs rather than failing**, and `fetch()` has no default
+   timeout — so the promise never settled, the `finally` block never ran, and
+   the button stayed disabled on "Fetching..." forever. Now bounded by an
+   `AbortController` at 10 seconds.
+2. **ZenQuotes rate-limits at ~5 requests per 30 seconds** and signals it with
+   **HTTP 200 and a perfectly well-formed payload** whose quote text is the
+   error message. It was being displayed as a genuine quotation by an author
+   called "zenquotes.io". Now detected and reported honestly.
+
+If you click through more than about five quotes in half a minute, expect the
+rate-limit message. That is the API, working as designed.
+
+Full write-up, including how both escaped the original test suite, in
+`AUDIT-NOTES.md`.
 
 ## Files
 
@@ -124,6 +143,12 @@ Auditing rather than pasting is the graded skill. Full reasoning in
 - **The error class is cleared as well as the error text**, so a later ordinary
   message is not painted red.
 - **An attribution line was added** for ZenQuotes.
+- **A 10-second request timeout** via `AbortController`, added after the hang
+  described above was reported from live use. Without it there is no upper bound
+  on how long the button stays disabled.
+- **Rate-limit detection**, added at the same time. Matched on the author field
+  *and* the message prefix rather than a substring search, so a genuine quote
+  that happens to contain the phrase is still displayed.
 
 ## Verification
 
@@ -131,13 +156,14 @@ Auditing rather than pasting is the graded skill. Full reasoning in
 node ../../tools/run_tests.js      # section A13
 ```
 
-**28 assertions for this assignment, all passing** as of the last commit; 182
+**44 assertions for this assignment, all passing** as of the last commit; 198
 across the whole course suite.
 
 **Every one of those assertions uses a fake `fetch`.** They execute the real
 listener and the real `fetchRandomQuote` against injected responses — success,
-rejection, HTTP 500, empty array, wrong-shaped payload, and a deliberately
-stalled request to prove three rapid clicks issue only one network call. They
+rejection, HTTP 500, empty array, wrong-shaped payload, a request that never
+answers at all, a rate-limit notice, and a deliberately stalled request to prove
+three rapid clicks issue only one network call. They
 prove **nothing** about whether the live endpoint works. That check is a human
 task, and given the measurements above it may need more than one attempt.
 

@@ -12,7 +12,7 @@ how your application handles different scenarios." This is that checklist.
   real network. **Nothing in this repo has been confirmed visually, and nothing
   has touched the live endpoint.**
 
-Last executed run: **28 assertions, 0 failures.**
+Last executed run: **44 assertions, 0 failures.**
 
 > ⚠️ **Before filming, read the API warning in `README.md`.** The proxy this
 > assignment specifies returns 500 and 522 intermittently, and its failures hang
@@ -50,6 +50,12 @@ Last executed run: **28 assertions, 0 failures.**
 | E4 | Response is `[null]` | Fails safely | ✅ pass |
 | **E5** | Network rejects, **then** a later click succeeds | Error text *and* the red `error-text` class are both cleared | ✅ pass |
 | E6 | Button state after *any* failure | Re-enabled and relabelled — restored in `finally`, not on the success path | ✅ pass |
+| **E7** | Request that never answers | Aborted at 10s; error shown; **button comes back** | ✅ pass |
+| **E8** | Rate-limit notice (HTTP 200, valid shape) | Reported honestly; **not** shown as a quote | ✅ pass |
+| E9 | A real quote containing "Too many requests" | Still displayed — the match is exact, not a substring sweep | ✅ pass |
+
+**E7 and E8 were real bugs found in live use, not hypotheticals.** Both regression
+tests were confirmed to fail against the pre-fix code before being accepted.
 
 **E1 and E6 are the pair worth showing.** E1 because it is genuinely
 counter-intuitive — most people assume a 500 lands in the `catch` block, and it
@@ -109,7 +115,21 @@ Do these in order; it runs about four minutes.
    `fetch` is concerned everything went fine. Without the `response.ok` check,
    an error response with a JSON body would sail straight through as success."*
 
-8. **Optional closer — show the audit.** Open `AUDIT-NOTES.md` and read the API
+8. **The rate limit — E8.** Click the button rapidly six or seven times, pausing
+   for each quote to load. Around the sixth you will get:
+
+   > Quote service is rate limited (about 5 per 30 seconds). Wait a moment, then
+   > try again.
+
+   Explain why this one is interesting: *"the API doesn't return an error here.
+   It returns HTTP 200 with a perfectly valid payload — the error text is just
+   sitting in the quote field, attributed to 'zenquotes.io'. Every structural
+   check my code does passes. Without a specific test for it, the app would
+   display that as a real quotation."*
+
+   Note that the previous quote stays on screen rather than being wiped.
+
+9. **Optional closer — show the audit.** Open `AUDIT-NOTES.md` and read the API
    measurement table. It demonstrates that the endpoint was tested rather than
    assumed, and that the design flaw found was in the *error message*, not in
    the code.
